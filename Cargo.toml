@@ -1,6 +1,10 @@
-[package]
-name = "score-core"
-version.workspace = true
-edition.workspace = true
+[workspace]
+members = [
+    "crates/score-core",
+    "apps/desktop"
+]
+resolver = "2"
 
-[dependencies]
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
