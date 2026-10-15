@@ -1,0 +1,7 @@
+[package]
+name = "narye-score-desktop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+score-core = { path = "../../crates/score-core" }
