@@ -1,4 +1,5 @@
 pub mod song;
+pub mod version;
 /// The core representation of a NaRye Score project.
 ///
 /// This is intentionally small at the foundation stage.
