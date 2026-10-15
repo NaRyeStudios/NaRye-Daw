@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/score-core",
+    "apps/desktop"
+]
+
+resolver = "2"
