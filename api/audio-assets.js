@@ -1,25 +1,17 @@
 /**
- * NaRye Audio Asset API
- * ----------------------
- * Uploads an audio file to the NaRye-owned storage boundary and returns
- * a stable asset reference for NaRye Engine operations.
+ * NaRye Audio Asset Upload API
+ * ----------------------------
+ * Generates scoped Vercel Blob client-upload tokens.
  *
- * Storage is intentionally isolated from the engine. The current adapter
- * uses Vercel Blob; the engine only receives the returned audioAsset object.
+ * Audio bytes do not pass through the Vercel Function. The browser uploads
+ * directly to Blob, which avoids serverless request-size limits. The API
+ * returns only the scoped upload authorization needed for that one asset.
  */
 
-import { put } from "@vercel/blob";
+import { handleUpload } from "@vercel/blob/client";
 import crypto from "node:crypto";
 
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
-
-const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
-
-function sanitizeFilename(name = "audio") {
+function safeName(name = "audio") {
   return String(name)
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/-+/g, "-")
@@ -27,35 +19,10 @@ function sanitizeFilename(name = "audio") {
     .slice(0, 120) || "audio";
 }
 
-function parseSize(value) {
-  const size = Number(value);
-  return Number.isFinite(size) && size >= 0 ? size : null;
-}
-
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "Method not allowed." });
-  }
-
-  const contentType = String(req.headers["content-type"] || "");
-  const filename = sanitizeFilename(req.headers["x-narye-filename"] || "audio");
-  const declaredSize = parseSize(req.headers["x-narye-size"]);
-  const format = String(req.headers["x-narye-format"] || "").trim().toLowerCase();
-
-  if (!contentType.startsWith("audio/")) {
-    return res.status(415).json({
-      ok: false,
-      error: "Audio uploads must use an audio/* content type.",
-    });
-  }
-
-  if (declaredSize !== null && declaredSize > MAX_AUDIO_BYTES) {
-    return res.status(413).json({
-      ok: false,
-      error: "Audio file exceeds the 100 MB upload limit.",
-      maxBytes: MAX_AUDIO_BYTES,
-    });
   }
 
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
@@ -66,40 +33,60 @@ export default async function handler(req, res) {
     });
   }
 
-  const assetId = `asset_${crypto.randomUUID().replace(/-/g, "")}`;
-  const pathname = `narye/audio/${assetId}/${filename}`;
-
   try {
-    const blob = await put(pathname, req, {
-      access: "public",
-      contentType,
-      addRandomSuffix: false,
-    });
+    const body = req.body || {};
+    const pathname = String(body.pathname || "");
+    const clientPayload = body.clientPayload || null;
 
-    const audioAsset = {
-      id: assetId,
-      kind: "audio",
-      filename,
-      format: format || contentType.split("/")[1] || "audio",
-      mimeType: contentType,
-      sizeBytes: declaredSize,
-      storage: {
-        provider: "vercel-blob",
-        pathname: blob.pathname,
-        url: blob.url,
+    if (!pathname.startsWith("narye/audio/")) {
+      return res.status(400).json({
+        ok: false,
+        error: "Invalid NaRye audio asset path.",
+      });
+    }
+
+    const jsonResponse = await handleUpload({
+      token: process.env.BLOB_READ_WRITE_TOKEN,
+      request: req,
+      body,
+      onBeforeGenerateToken: async (requestedPathname, requestedPayload) => {
+        if (requestedPathname !== pathname) {
+          throw new Error("Upload pathname mismatch.");
+        }
+
+        let metadata;
+        try {
+          metadata = JSON.parse(requestedPayload || clientPayload || "{}");
+        } catch {
+          throw new Error("Invalid audio asset metadata.");
+        }
+
+        const filename = safeName(metadata.filename || "audio");
+
+        return {
+          allowedContentTypes: [String(metadata.mimeType || "audio/*")],
+          maximumSizeInBytes: 5 * 1024 * 1024 * 1024,
+          validUntil: Math.floor(Date.now() / 1000) + 15 * 60,
+          tokenPayload: JSON.stringify({
+            assetId: metadata.assetId,
+            filename,
+            format: metadata.format,
+          }),
+        };
       },
-      createdAt: new Date().toISOString(),
-    };
-
-    return res.status(201).json({
-      ok: true,
-      asset: audioAsset,
+      onUploadCompleted: async ({ blob }) => {
+        // The upload response itself is the canonical asset record for now.
+        // Project persistence will be added with the project/version layer.
+        return blob;
+      },
     });
+
+    return res.status(200).json(jsonResponse);
   } catch (error) {
     return res.status(500).json({
       ok: false,
-      error: "NaRye audio asset upload failed.",
-      message: error instanceof Error ? error.message : "Unknown storage error.",
+      error: "NaRye audio upload authorization failed.",
+      message: error instanceof Error ? error.message : "Unknown upload error.",
     });
   }
 }
