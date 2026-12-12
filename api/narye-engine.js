@@ -8,6 +8,7 @@
  */
 
 import { getProvider, listProviders } from "./providers/provider-registry.js";
+import { getOperationContract, listOperations } from "./operations/contracts.js";
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
@@ -17,6 +18,7 @@ export default async function handler(req, res) {
       version: "0.2.0",
       status: "ready",
       providers: listProviders(),
+      operations: listOperations(),
     });
   }
 
@@ -51,6 +53,8 @@ export default async function handler(req, res) {
       });
     }
 
+    const operation = getOperationContract(action);
+
     if (!providerName) {
       return res.status(200).json({
         ok: true,
@@ -59,6 +63,7 @@ export default async function handler(req, res) {
         status: "route-ready",
         provider: null,
         availableProviders: listProviders(),
+        operation,
         message:
           "NaRye Engine is ready to route this action. Choose a provider when provider execution is needed.",
       });
@@ -75,6 +80,7 @@ export default async function handler(req, res) {
         action,
         provider: provider.name,
         status: "completed",
+        operation,
         result,
       });
     } catch (providerError) {
