@@ -716,3 +716,24 @@ A creator should be able to wake up with a melody in their head, record it on th
 One idea. One workstation.
 
 NaRye DAW.
+
+## NaRye Audio Asset Layer
+
+The DAW now has a storage boundary between imported audio and NaRye Engine.
+
+Flow:
+
+`Audio File → NaRye Audio Asset → NaRye Engine → analyze-demo`
+
+The browser uploads audio directly to Vercel Blob using a scoped client-upload token. The server does not receive the audio bytes, which avoids Vercel Function request-size limits for large demos. The client receives an `audioAsset` reference containing the NaRye asset ID, file metadata, and Blob storage location.
+
+### Deployment requirement
+
+Create/connect a Vercel Blob store for the project and make its server-side Blob authorization available to the deployment. The client upload endpoint is `/api/audio-assets`.
+
+The reusable browser API is in `src/engine/audio-assets.js`:
+
+- `uploadAudioAsset(file)`
+- `uploadAndAnalyzeDemo(file, analysis)`
+
+The NaRye Engine rejects `analyze-demo` requests that do not contain a valid NaRye audio asset reference.
