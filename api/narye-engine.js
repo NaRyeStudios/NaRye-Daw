@@ -1,20 +1,22 @@
 /**
  * NaRye Engine API
  * ----------------
- * Vercel/Node serverless endpoint for the NaRye DAW.
+ * Server-side orchestration endpoint for the NaRye DAW.
  *
- * This endpoint is intentionally provider-neutral. AIR, Suno, Gemini,
- * and future NaRye models should be connected behind this API rather
- * than called directly by the browser.
+ * The browser talks only to NaRye Engine.
+ * Provider adapters live behind this endpoint.
  */
+
+import { getProvider, listProviders } from "./providers/provider-registry.js";
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
     return res.status(200).json({
       ok: true,
       engine: "narye-engine",
-      version: "0.1.0",
+      version: "0.2.0",
       status: "ready",
+      providers: listProviders(),
     });
   }
 
@@ -30,6 +32,7 @@ export default async function handler(req, res) {
     const body = req.body || {};
     const action = body.action;
     const payload = body.payload || {};
+    const providerName = body.provider || payload.provider || null;
 
     const supportedActions = new Set([
       "analyze-demo",
@@ -48,23 +51,45 @@ export default async function handler(req, res) {
       });
     }
 
-    /*
-     * Provider routing will be added here.
-     *
-     * Example future flow:
-     * NaRye DAW -> NaRye Engine -> provider adapter -> AIR/Suno/Gemini/NaRye model
-     *
-     * No provider API keys belong in the browser.
-     */
-    return res.status(200).json({
-      ok: true,
-      engine: "narye-engine",
-      action,
-      status: "accepted",
-      provider: null,
-      payload,
-      message: "NaRye Engine accepted the request. Provider routing is not configured yet.",
-    });
+    if (!providerName) {
+      return res.status(200).json({
+        ok: true,
+        engine: "narye-engine",
+        action,
+        status: "route-ready",
+        provider: null,
+        availableProviders: listProviders(),
+        message:
+          "NaRye Engine is ready to route this action. Choose a provider when provider execution is needed.",
+      });
+    }
+
+    const provider = getProvider(providerName);
+
+    try {
+      const result = await provider.execute({ action, payload });
+
+      return res.status(200).json({
+        ok: true,
+        engine: "narye-engine",
+        action,
+        provider: provider.name,
+        status: "completed",
+        result,
+      });
+    } catch (providerError) {
+      return res.status(501).json({
+        ok: false,
+        engine: "narye-engine",
+        action,
+        provider: provider.name,
+        status: provider.status,
+        error:
+          providerError instanceof Error
+            ? providerError.message
+            : "Provider execution is not configured.",
+      });
+    }
   } catch (error) {
     return res.status(500).json({
       ok: false,
