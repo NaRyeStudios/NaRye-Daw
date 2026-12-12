@@ -35,7 +35,7 @@ input,select,textarea{background:#0c0f15;color:var(--text);border:1px solid var(
 <div class="brand">NaRye <span>DAW</span></div>
 <button id="newBtn">New</button><button id="openBtn">Open Audio</button>
 <button id="saveBtn">Save Project</button><button id="exportBtn" class="primary">Export Mix</button>
-<input id="fileInput" type="file" accept="audio/*" multiple>
+<input id="fileInput" type="file" accept=".mp3,.m4a,.wav,.flac,.aac,.ogg,audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/flac,audio/aac,audio/ogg" multiple>
 <div class="spacer"></div>
 <div class="transport">
 <button id="rewind">|■</button><button id="play">■</button><button id="stop">■</button>
@@ -233,9 +233,11 @@ async function importFiles(files){
   for(const file of [...files]){
     const assetId=uid("asset");
     const format=(file.name.split(".").pop()||"audio").toLowerCase();
+    const audioExtensions=new Set(["mp3","m4a","wav","flac","aac","ogg","oga","webm"]);
+    const looksLikeAudio=file.type?.startsWith("audio/")||audioExtensions.has(format);
 
     try{
-      if(!file.type?.startsWith("audio/")){
+      if(!looksLikeAudio){
         throw new Error("The selected file is not recognized as an audio file.");
       }
 
@@ -254,7 +256,7 @@ async function importFiles(files){
             assetId,
             filename:file.name,
             format,
-            mimeType:file.type||"audio/mpeg"
+            mimeType:file.type||({mp3:"audio/mpeg",m4a:"audio/mp4",wav:"audio/wav",flac:"audio/flac",aac:"audio/aac",ogg:"audio/ogg"}[format]||"application/octet-stream")
           }),
           multipart:true,
           onUploadProgress(e){
