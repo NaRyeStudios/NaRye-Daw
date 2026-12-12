@@ -67,7 +67,7 @@ export default async function handler(req, res) {
     const provider = getProvider(providerName);
 
     try {
-      const result = await provider.execute({ action, payload });
+      const result = await provider.executeAction(action, payload);
 
       return res.status(200).json({
         ok: true,
