@@ -234,18 +234,22 @@ async function importFiles(files){
     const assetId=uid("asset");
     const format=(file.name.split(".").pop()||"audio").toLowerCase();
     const audioExtensions=new Set(["mp3","m4a","wav","flac","aac","ogg","oga","webm"]);
-    const looksLikeAudio=file.type?.startsWith("audio/")||audioExtensions.has(format);
+    const mime=file.type||({
+      mp3:"audio/mpeg",m4a:"audio/mp4",wav:"audio/wav",flac:"audio/flac",
+      aac:"audio/aac",ogg:"audio/ogg",oga:"audio/ogg",webm:"audio/webm"
+    }[format]||"");
+    const looksLikeAudio=mime.startsWith("audio/")||audioExtensions.has(format);
+
+    if(!looksLikeAudio){
+      status("Import failed: "+file.name+" is not an audio file.");
+      continue;
+    }
 
     try{
-      if(!looksLikeAudio){
-        throw new Error("The selected file is not recognized as an audio file.");
-      }
+      status("Uploading "+file.name+"…");
 
-      status("Preparing "+file.name+"…");
-
-      // Upload first. Do not initialize Tone here: on iPhone/iPad,
-      // Tone.start() can require an active audio gesture and can abort
-      // the file-selection flow before the upload begins.
+      // Keep the upload independent from Tone.js. On iOS, initializing the
+      // audio engine during the file-picker callback can interrupt the import.
       const blob=await blobUpload(
         "narye/audio/"+assetId+"-"+file.name.replace(/[^a-zA-Z0-9._-]+/g,"-"),
         file,
@@ -256,7 +260,7 @@ async function importFiles(files){
             assetId,
             filename:file.name,
             format,
-            mimeType:file.type||({mp3:"audio/mpeg",m4a:"audio/mp4",wav:"audio/wav",flac:"audio/flac",aac:"audio/aac",ogg:"audio/ogg"}[format]||"application/octet-stream")
+            mimeType:mime||"audio/*"
           }),
           multipart:true,
           onUploadProgress(e){
@@ -265,29 +269,25 @@ async function importFiles(files){
         }
       );
 
-      status("Decoding "+file.name+"…");
-      const arr=await file.arrayBuffer();
-      const buffer=await Tone.getContext().rawContext.decodeAudioData(arr.slice(0));
-
+      // Create the timeline clip as soon as storage succeeds. This is
+      // intentionally separate from audio decoding so an iOS decoding/
+      // AudioContext issue cannot make a successful import disappear.
       const source=uid("src");
-      audioBuffers.set(source,buffer);
-
-      let t=tracks.find(x=>x.type==="audio"&&x.name==="Demo Vocal");
-      if(!t)t=ensureTrack("audio","Imported Audio");
-
+      const objectUrl=URL.createObjectURL(file);
       const clip={
         id:uid("clip"),
         source,
+        objectUrl,
         name:file.name,
         start:0,
-        duration:buffer.duration,
+        duration:0,
         offset:0,
         audioAsset:{
           id:assetId,
           kind:"audio",
           filename:file.name,
           format,
-          mimeType:file.type||"audio/mpeg",
+          mimeType:mime||"audio/*",
           sizeBytes:file.size,
           storage:{
             provider:"vercel-blob",
@@ -298,21 +298,57 @@ async function importFiles(files){
         }
       };
 
+      let t=tracks.find(x=>x.type==="audio"&&x.name==="Demo Vocal");
+      if(!t)t=ensureTrack("audio","Imported Audio");
+
+      // Read duration without requiring Tone.js to be initialized.
+      const media=new Audio();
+      media.preload="metadata";
+      media.src=objectUrl;
+      const duration=await new Promise(resolve=>{
+        let settled=false;
+        const finish=value=>{
+          if(settled)return;
+          settled=true;
+          resolve(Number.isFinite(value)&&value>0?value:1);
+        };
+        media.onloadedmetadata=()=>finish(media.duration);
+        media.onerror=()=>finish(1);
+        setTimeout(()=>finish(media.duration),3000);
+      });
+      clip.duration=duration;
+      clip.media=media;
+
       t.clips.push(clip);
       selectedTrack=t.id;
       selectedClip=clip;
       render();
-      status("Imported and stored: "+file.name);
+      status("Imported to Demo Vocal: "+file.name);
+
+      // Decode in the background for the existing Tone playback/export path.
+      // Failure here no longer removes the clip from the timeline.
+      try{
+        const arr=await file.arrayBuffer();
+        const buffer=await Tone.getContext().rawContext.decodeAudioData(arr.slice(0));
+        audioBuffers.set(source,buffer);
+        status("Imported and decoded: "+file.name);
+      }catch(decodeErr){
+        console.warn("NaRye audio decode deferred",decodeErr);
+        status("Imported: "+file.name+" (timeline ready; audio engine will decode on playback)");
+      }
+
+      render();
     }catch(err){
       console.error("NaRye import failed",err);
       status("Import failed: "+(err?.message||"Unknown error"));
     }
   }
 
-  // Audio playback is initialized only after import succeeds.
-  try{ await initAudio(); }catch(err){ console.warn("Audio engine will initialize on Play.",err); }
+  // Do not require Tone.start() for import. It can require a user gesture
+  // that is already gone by the time an async upload finishes on iPhone/iPad.
   render();
 }
+
 
 function playBuffer(buffer,offset=0,when=0,trackId){
   const raw=Tone.getContext().rawContext, src=raw.createBufferSource(), gain=raw.createGain(), pan=raw.createStereoPanner();
