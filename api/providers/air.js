@@ -1,21 +1,10 @@
-/**
- * AIR Music provider adapter.
- *
- * This is the integration boundary for AIR.
- * Do not place AIR credentials in frontend code.
- * Do not invent an AIR endpoint here; configure the adapter
- * only when an authorized API contract is available.
- */
+import { createProvider } from "./provider-interface.js";
 
-const airProvider = {
+export default createProvider({
   name: "air",
   status: "not-configured",
-
-  async execute({ action, payload }) {
-    throw new Error(
-      `AIR provider is registered but not configured for "${action}".`
-    );
+  capabilities: [],
+  async execute({ action }) {
+    throw new Error(`AIR provider is not configured for "${action}".`);
   },
-};
-
-export default airProvider;
+});
