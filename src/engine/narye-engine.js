@@ -51,24 +51,24 @@ export class NaRyeEngine {
     });
   }
 
-  analyzeDemo(audio) {
-    return this.request("analyze-demo", { audio });
+  analyzeDemo(audioAsset, analysis = {}) {
+    return this.request("analyze-demo", { audioAsset, analysis });
   }
 
-  generateDemo(parameters) {
-    return this.request("generate-demo", { parameters });
+  generateDemo(parameters = {}) {
+    return this.request("generate-demo", parameters);
   }
 
-  rebuildFromDemo(parameters) {
-    return this.request("rebuild-from-demo", { parameters });
+  rebuildFromDemo(parameters = {}) {
+    return this.request("rebuild-from-demo", parameters);
   }
 
-  generateStems(parameters) {
-    return this.request("generate-stems", { parameters });
+  generateStems(parameters = {}) {
+    return this.request("generate-stems", parameters);
   }
 
-  suggestArrangement(parameters) {
-    return this.request("suggest-arrangement", { parameters });
+  suggestArrangement(parameters = {}) {
+    return this.request("suggest-arrangement", parameters);
   }
 }
 
