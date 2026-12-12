@@ -1,0 +1,9 @@
+{
+  "name": "narye-daw",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "dependencies": {
+    "@vercel/blob": "^1.1.1"
+  }
+}
