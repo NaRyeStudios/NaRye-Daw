@@ -138,277 +138,214 @@ placeholder="Slow Southern Gothic Neo-Soul, 56 BPM, F# minor..."></textarea>
 </div>
 <footer class="status"><span id="status">Ready.</span><span>NaRye DAW prototype</span><span>Audio stays in your browser unless you explicitly connect an external service.</span></footer>
 </div>
-<script>
-/* NaRye DAW — single-file prototype
-Architecture: timeline + audio engine + instruments + mixer + master.
-Designed around an AI-demo-to-finished-song workflow.
-*/
+<script type="module">
+import { upload as blobUpload } from "https://esm.sh/@vercel/blob@2.9.0/client";
+
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
-let tracks = [];
-let selectedTrack = null, selectedClip = null;
-let audioBuffers = new Map();
-let players = new Map();
-let recorder = null, recordingTrack = null, recordingStart = 0;
-let transportState = "stopped", startedAt = 0, pausedAt = 0, animation;
-let masterGain, masterLimiter, masterMeter;
-let synth = null, drumSynths = {};
-let project = {name:"Untitled Project", bpm:78, meter:"4/4", key:"F# Minor", clips:[]};
-function status(msg){ $("#status").textContent = msg; }
-function syncProjectTitle(){ const n=$("#projectName")?.textContent||project.name||"Untitled Project"; const t=$("#projectNameTop"); if(t)t.textContent=n; }
-function uid(prefix="id"){ return prefix+"_"+Math.random().toString(36).slice(2,9); }
+let tracks = [], selectedTrack = null, selectedClip = null;
+let audioBuffers = new Map(), players = new Map(), recorder = null;
+let transportState = "stopped", pausedAt = 0, animation;
+let masterGain, masterLimiter, masterMeter, synth;
+let project = {name:"Untitled Project", bpm:78, meter:"4/4", key:"F# Minor"};
+
+const status = msg => { const el=$("#status"); if(el) el.textContent=msg; };
+const uid = (prefix="id") => prefix+"_"+Math.random().toString(36).slice(2,9);
+const escapeHtml = s => String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]));
+const escapeAttr = escapeHtml;
+
 async function initAudio(){
-await Tone.start();
-if(masterGain) return;
-masterGain = new Tone.Gain(1);
-masterLimiter = new Tone.Limiter(-.2);
-masterMeter = new Tone.Meter({normalRange:false});
-masterGain.chain(masterLimiter, masterMeter, Tone.getDestination());
-synth = new Tone.PolySynth(Tone.Synth,{oscillator:{type:"triangle"},envelope:{attack:.01,decay:.2,sustain:.55,release:.7}}).toDestination();
-status("Audio engine ready.");
+  await Tone.start();
+  if(masterGain) return;
+  masterGain=new Tone.Gain(1);
+  masterLimiter=new Tone.Limiter(-.2);
+  masterMeter=new Tone.Meter({normalRange:false});
+  masterGain.chain(masterLimiter,masterMeter,Tone.getDestination());
+  synth=new Tone.PolySynth(Tone.Synth,{oscillator:{type:"triangle"},envelope:{attack:.01,decay:.2,sustain:.55,release:.7}});
+  synth.connect(masterGain);
+  status("Audio engine ready.");
 }
-function ensureTrack(type="audio", name){
-const t={id:uid("trk"),type,name:name||(`${type[0].toUpperCase()+type.slice(1)} ${tracks.length+1}`),
-volume:0,pan:0,mute:false,solo:false,clips:[],color:type};
-tracks.push(t); render();
-return t;
+
+function ensureTrack(type="audio",name){
+  const t={id:uid("trk"),type,name:name||type+" "+(tracks.length+1),volume:0,pan:0,mute:false,solo:false,clips:[]};
+  tracks.push(t); render(); return t;
 }
 function seed(){
-if(tracks.length) return;
-ensureTrack("audio","Demo Vocal");
-ensureTrack("audio","AI Instrumental");
-ensureTrack("audio","Bass");
-ensureTrack("instrument","Keys");
-ensureTrack("drum","Drums");
-render();
+  if(tracks.length) return;
+  ensureTrack("audio","Demo Vocal");
+  ensureTrack("audio","AI Instrumental");
+  ensureTrack("audio","Bass");
+  ensureTrack("instrument","Keys");
+  ensureTrack("drum","Drums");
 }
 function render(){
-  syncProjectTitle();
-$("#timeline").innerHTML="";
-tracks.forEach((t,i)=>{
-const row=document.createElement("div"); row.className="track";
-const h=document.createElement("div"); h.className="trackhead";
-h.innerHTML=`<div class="trackname">${escapeHtml(t.name)}</div><div class="tracktype">${t.type.toUpperCase()}</div>
-<div class="trackbuttons"><button class="small" data-action="mute">M</button><button class="small" data-action="solo">S</button><button class="small" data-action="arm">●</button></div>`;
-h.onclick=()=>selectTrack(t.id);
-row.appendChild(h);
-const lane=document.createElement("div"); lane.className="lane"; lane.dataset.track=t.id;
-lane.onclick=(e)=>{if(e.target===lane) selectTrack(t.id)};
-t.clips.forEach(c=>lane.appendChild(renderClip(t,c)));
-row.appendChild(lane); $("#timeline").appendChild(row);
-});
-renderMixer(); renderRuler(); renderInspector();
+  const timeline=$("#timeline"); if(!timeline) return;
+  timeline.innerHTML="";
+  tracks.forEach(t=>{
+    const row=document.createElement("div"); row.className="track";
+    const h=document.createElement("div"); h.className="trackhead";
+    h.innerHTML='<div class="trackname">'+escapeHtml(t.name)+'</div><div class="tracktype">'+t.type.toUpperCase()+'</div><div class="trackbuttons"><button class="small">M</button><button class="small">S</button><button class="small">●</button></div>';
+    h.onclick=()=>selectTrack(t.id); row.appendChild(h);
+    const lane=document.createElement("div"); lane.className="lane";
+    lane.onclick=e=>{if(e.target===lane)selectTrack(t.id)};
+    t.clips.forEach(c=>lane.appendChild(renderClip(t,c)));
+    row.appendChild(lane); timeline.appendChild(row);
+  });
+  renderMixer(); renderRuler(); renderInspector();
 }
 function renderClip(t,c){
-const el=document.createElement("div"); el.className="clip "+t.type;
-const pxPerSec=80; el.style.left=(c.start*pxPerSec)+"px"; el.style.width=Math.max(100,c.duration*pxPerSec)+"px";
-el.innerHTML=`<div class="title">${escapeHtml(c.name)}</div><div class="sub">${c.duration.toFixed(1)} sec</div><div class="wave"></div>`;
-el.onclick=e=>{e.stopPropagation();selectedClip=c;selectedTrack=t.id;renderInspector();};
-el.onpointerdown=e=>{
-if(e.button!==0)return;
-const startX=e.clientX, original=c.start;
-const move=ev=>{c.start=Math.max(0,original+(ev.clientX-startX)/pxPerSec);el.style.left=(c.start*pxPerSec)+"px"};
-const up=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);render()};
-document.addEventListener("pointermove",move);document.addEventListener("pointerup",up);
-};
-return el;
+  const el=document.createElement("div"); el.className="clip "+t.type;
+  const px=80; el.style.left=c.start*px+"px"; el.style.width=Math.max(100,c.duration*px)+"px";
+  el.innerHTML='<div class="title">'+escapeHtml(c.name)+'</div><div class="sub">'+c.duration.toFixed(1)+' sec</div><div class="wave"></div>';
+  el.onclick=e=>{e.stopPropagation();selectedClip=c;selectedTrack=t.id;renderInspector();};
+  return el;
 }
 function renderRuler(){
-const r=$("#ruler");r.innerHTML="";
-const bpm=+$("#bpm").value||78; const beat=60/bpm;
-for(let i=0;i<64;i++){const s=document.createElement("span");s.textContent=i+1;s.style.left=(i*beat*80)+"px";r.appendChild(s)}
+  const r=$("#ruler"); if(!r)return; r.innerHTML="";
+  const beat=60/(+$("#bpm").value||78);
+  for(let i=0;i<64;i++){const s=document.createElement("span");s.textContent=i+1;s.style.left=i*beat*80+"px";r.appendChild(s);}
 }
 function renderMixer(){
-const m=$("#mixergrid");m.innerHTML="";
-tracks.forEach(t=>{
-const ch=document.createElement("div");ch.className="channel";
-ch.innerHTML=`<h4>${escapeHtml(t.name)}</h4><div class="meter"><div class="meterbar" id="m_${t.id}"></div></div>
-<input class="fader" type="range" min="-48" max="6" step=".1" value="${t.volume}">
-<input class="pan" type="range" min="-1" max="1" step=".01" value="${t.pan}" style="width:75px">
-<div style="display:flex;gap:3px;margin-top:4px"><button class="small">M</button><button class="small">S</button></div>`;
-ch.querySelector(".fader").oninput=e=>{t.volume=+e.target.value;};
-ch.querySelector(".pan").oninput=e=>{t.pan=+e.target.value;};
-m.appendChild(ch);
-});
+  const m=$("#mixergrid"); if(!m)return; m.innerHTML="";
+  tracks.forEach(t=>{
+    const ch=document.createElement("div"); ch.className="channel";
+    ch.innerHTML='<h4>'+escapeHtml(t.name)+'</h4><div class="meter"><div class="meterbar"></div></div><input class="fader" type="range" min="-48" max="6" step=".1" value="'+t.volume+'"><input class="pan" type="range" min="-1" max="1" step=".01" value="'+t.pan+'" style="width:75px">';
+    ch.querySelector(".fader").oninput=e=>t.volume=+e.target.value;
+    ch.querySelector(".pan").oninput=e=>t.pan=+e.target.value;
+    m.appendChild(ch);
+  });
 }
 function renderInspector(){
-const box=$("#inspectorContent");
-if(!selectedTrack){box.innerHTML='<p style="font-size:11px;color:var(--muted)">Select a track or clip.</p>';return}
-const t=tracks.find(x=>x.id===selectedTrack); if(!t)return;
-box.innerHTML=`<div class="control"><span>Name</span><input id="iname" value="${escapeAttr(t.name)}"></div>
-<div class="control"><span>Volume</span><input id="ivol" type="range" min="-48" max="6" step=".1" value="${t.volume}"></div>
-<div class="control"><span>Pan</span><input id="ipan" type="range" min="-1" max="1" step=".01" value="${t.pan}"></div>
-<div class="control"><span>Mute</span><input id="imute" type="checkbox" ${t.mute?"checked":""}></div>
-<div style="margin-top:12px;font-size:11px;color:var(--muted)">Inserts</div>
-<div class="fileitem">EQ</div><div class="fileitem">Compressor</div><div class="fileitem">Reverb</div><div class="fileitem">Delay</div><div class="fileitem">Limiter</div>`;
-$("#iname").onchange=e=>{t.name=e.target.value;render()};
-$("#ivol").oninput=e=>t.volume=+e.target.value;
-$("#ipan").oninput=e=>t.pan=+e.target.value;
-$("#imute").onchange=e=>{t.mute=e.target.checked;render()};
+  const box=$("#inspectorContent"); if(!box)return;
+  if(!selectedTrack){box.innerHTML='<p style="font-size:11px;color:var(--muted)">Select a track or clip.</p>';return;}
+  const t=tracks.find(x=>x.id===selectedTrack); if(!t)return;
+  box.innerHTML='<div class="control"><span>Name</span><input id="iname" value="'+escapeAttr(t.name)+'"></div><div class="control"><span>Volume</span><input id="ivol" type="range" min="-48" max="6" step=".1" value="'+t.volume+'"></div><div class="control"><span>Pan</span><input id="ipan" type="range" min="-1" max="1" step=".01" value="'+t.pan+'"></div><div class="control"><span>Mute</span><input id="imute" type="checkbox" '+(t.mute?"checked":"")+'></div><div style="margin-top:12px;font-size:11px;color:var(--muted)">Inserts</div><div class="fileitem">EQ</div><div class="fileitem">Compressor</div><div class="fileitem">Reverb</div><div class="fileitem">Delay</div><div class="fileitem">Limiter</div>';
+  $("#iname").onchange=e=>{t.name=e.target.value;render();};
+  $("#ivol").oninput=e=>t.volume=+e.target.value;
+  $("#ipan").oninput=e=>t.pan=+e.target.value;
+  $("#imute").onchange=e=>{t.mute=e.target.checked;render();};
 }
 function selectTrack(id){selectedTrack=id;selectedClip=null;renderInspector();status("Track selected.");}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]))}
-function escapeAttr(s){return escapeHtml(s)}
+
 async function importFiles(files){
-await initAudio();
-for(const file of files){
-try{
-const arr=await file.arrayBuffer();
-const buffer=await Tone.getContext().rawContext.decodeAudioData(arr.slice(0));
-const id=uid("src");audioBuffers.set(id,buffer);
-let t=tracks.find(x=>x.type==="audio" && x.name==="Demo Vocal") || ensureTrack("audio","Imported Audio");
-const clip={id:uid("clip"),source:id,name:file.name,start:0,duration:buffer.duration,offset:0};
-t.clips.push(clip); selectedTrack=t.id;selectedClip=clip;
-status(`Imported ${file.name}`);
-}catch(err){console.error(err);status(`Could not decode ${file.name}`)}
+  if(!files?.length)return;
+  await initAudio();
+  for(const file of [...files]){
+    const assetId=uid("asset");
+    const format=(file.name.split(".").pop()||"audio").toLowerCase();
+    status("Uploading "+file.name+"…");
+    try{
+      const blob=await blobUpload("narye/audio/"+assetId+"-"+file.name.replace(/[^a-zA-Z0-9._-]+/g,"-"),file,{
+        access:"public",
+        handleUploadUrl:"/api/audio-assets",
+        clientPayload:JSON.stringify({assetId,filename:file.name,format,mimeType:file.type||"audio/mpeg"}),
+        multipart:true,
+        onUploadProgress(e){status("Uploading "+file.name+"… "+Math.round(e.percentage)+"%");}
+      });
+      const arr=await file.arrayBuffer();
+      const buffer=await Tone.getContext().rawContext.decodeAudioData(arr.slice(0));
+      const source=uid("src"); audioBuffers.set(source,buffer);
+      const t=tracks.find(x=>x.type==="audio"&&x.name==="Demo Vocal")||ensureTrack("audio","Imported Audio");
+      const clip={id:uid("clip"),source,name:file.name,start:0,duration:buffer.duration,offset:0,audioAsset:{id:assetId,kind:"audio",filename:file.name,format,mimeType:file.type||"audio/mpeg",sizeBytes:file.size,storage:{provider:"vercel-blob",pathname:blob.pathname,url:blob.url},createdAt:new Date().toISOString()}};
+      t.clips.push(clip); selectedTrack=t.id; selectedClip=clip;
+      status("Imported and stored: "+file.name);
+    }catch(err){
+      console.error(err); status("Upload failed: "+(err?.message||"Unknown error"));
+    }
+  }
+  render();
 }
-render();
+
+function playBuffer(buffer,offset=0,when=0,trackId){
+  const raw=Tone.getContext().rawContext, src=raw.createBufferSource(), gain=raw.createGain(), pan=raw.createStereoPanner();
+  const t=tracks.find(x=>x.id===trackId);
+  src.buffer=buffer; gain.gain.value=t&&!t.mute?Math.pow(10,(t.volume||0)/20):0; pan.pan.value=t?t.pan:0;
+  src.connect(gain).connect(pan).connect(masterGain.input); src.start(when,offset); return src;
 }
-function playBuffer(buffer,startOffset=0,when=0,trackId){
-const src=Tone.getContext().rawContext.createBufferSource();
-src.buffer=buffer;
-const gain=Tone.getContext().rawContext.createGain();
-const t=tracks.find(x=>x.id===trackId);
-gain.gain.value=t&& !t.mute ? Math.pow(10,(t.volume||0)/20):0;
-const pan=Tone.getContext().rawContext.createStereoPanner();pan.pan.value=t?t.pan:0;
-src.connect(gain).connect(pan).connect(masterGain.input);
-src.start(when,startOffset);
-return src;
-}
+function clearTransport(){Tone.getTransport().stop();Tone.getTransport().cancel();players.forEach(p=>{try{p.stop();}catch{}});players.clear();}
 function scheduleSong(){
-const bpm=+$("#bpm").value;
-Tone.getTransport().bpm.value=bpm;
-Tone.getTransport().timeSignature=$("#meter").value==="6/8"?[6,8]:($("#meter").value==="3/4"?[3,4]:[4,4]);
-tracks.forEach(t=>t.clips.forEach(c=>{
-if(t.type==="audio" && audioBuffers.has(c.source)){
-const buffer=audioBuffers.get(c.source);
-Tone.getTransport().schedule(time=>{
-const offset=c.offset||0;
-const src=playBuffer(buffer,offset,time,t.id);
-players.set(c.id,src);
-},c.start);
+  Tone.getTransport().bpm.value=+$("#bpm").value||78;
+  tracks.forEach(t=>t.clips.forEach(c=>{
+    if(t.type==="audio"&&audioBuffers.has(c.source)){
+      const b=audioBuffers.get(c.source);
+      Tone.getTransport().schedule(time=>players.set(c.id,playBuffer(b,c.offset||0,time,t.id)),c.start);
+    }
+  }));
 }
-}));
-}
-async function play(){
-await initAudio(); clearTransport();
-scheduleSong(); Tone.getTransport().start("+0.05"); transportState="playing";
-startedAt=Tone.now()-(pausedAt||0); animate();
-}
-function clearTransport(){Tone.getTransport().stop();Tone.getTransport().cancel();players.forEach(p=>{try{p.stop()}catch(e){}});players.clear()}
-function stop(){clearTransport();transportState="stopped";pausedAt=0;$("#playhead").style.left="0px";$("#timeReadout").textContent="00:00.0"}
-function pause(){if(transportState!=="playing")return;pausedAt=Math.max(0,Tone.getTransport().seconds);Tone.getTransport().pause();transportState="paused"}
+async function play(){await initAudio();clearTransport();scheduleSong();Tone.getTransport().start("+0.05");transportState="playing";animate();}
+function stop(){clearTransport();transportState="stopped";pausedAt=0;$("#playhead").style.left="0px";$("#timeReadout").textContent="00:00.0";cancelAnimationFrame(animation);}
+function pause(){if(transportState!=="playing")return;pausedAt=Tone.getTransport().seconds;Tone.getTransport().pause();transportState="paused";}
 function animate(){
-cancelAnimationFrame(animation);
-if(transportState!=="playing")return;
-const sec=Tone.getTransport().seconds;$("#playhead").style.left=(170+sec*80)+"px";
-$("#timeReadout").textContent=new Date(sec*1000).toISOString().slice(14,19)+"."+String(Math.floor((sec%1)*10));
-const meter=masterMeter?.getValue(); if(typeof meter==="number")$("#peak").textContent=(20*Math.log10(Math.max(.000001,Math.abs(meter)))).toFixed(1)+" dB";
-animation=requestAnimationFrame(animate);
+  cancelAnimationFrame(animation); if(transportState!=="playing")return;
+  const sec=Tone.getTransport().seconds; $("#playhead").style.left=170+sec*80+"px";
+  $("#timeReadout").textContent=new Date(sec*1000).toISOString().slice(14,19)+"."+Math.floor((sec%1)*10);
+  animation=requestAnimationFrame(animate);
 }
 async function startRecording(){
-await initAudio();
-if(recorder){recorder.stop();return}
-if(!navigator.mediaDevices?.getUserMedia){status("Microphone recording is not supported here.");return}
-const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-recorder=new MediaRecorder(stream);
-const chunks=[]; const t=tracks.find(x=>x.id===selectedTrack)||ensureTrack("audio","Recorded Vocal");
-recordingTrack=t; recordingStart=Tone.getTransport().seconds||0;
-recorder.ondataavailable=e=>chunks.push(e.data);
-recorder.onstop=async()=>{
-const blob=new Blob(chunks,{type:recorder.mimeType||"audio/webm"});
-const arr=await blob.arrayBuffer();
-try{
-const buf=await Tone.getContext().rawContext.decodeAudioData(arr.slice(0));
-const id=uid("src");audioBuffers.set(id,buf);
-t.clips.push({id:uid("clip"),source:id,name:"Take "+(t.clips.length+1),start:recordingStart,duration:buf.duration,offset:0});
-render();status("Recording added to timeline.");
-}catch(e){status("Recording captured but this browser could not decode the take for timeline playback.")}
-stream.getTracks().forEach(x=>x.stop());recorder=null;
-};
-recorder.start();$("#record").textContent="■ STOP REC";status("Recording...");
+  await initAudio();
+  if(!navigator.mediaDevices?.getUserMedia){status("Microphone recording is not supported here.");return;}
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  recorder=new MediaRecorder(stream); const chunks=[];
+  const t=tracks.find(x=>x.id===selectedTrack)||ensureTrack("audio","Recorded Vocal");
+  recorder.ondataavailable=e=>chunks.push(e.data);
+  recorder.onstop=async()=>{
+    const blob=new Blob(chunks,{type:recorder.mimeType||"audio/webm"});
+    try{
+      const buf=await Tone.getContext().rawContext.decodeAudioData(await blob.arrayBuffer());
+      const source=uid("src");audioBuffers.set(source,buf);
+      t.clips.push({id:uid("clip"),source,name:"Take "+(t.clips.length+1),start:Tone.getTransport().seconds||0,duration:buf.duration,offset:0});
+      render();status("Recording added to timeline.");
+    }catch{status("Recording captured but could not be decoded in this browser.");}
+    stream.getTracks().forEach(x=>x.stop());recorder=null;$("#record").textContent="● REC";
+  };
+  recorder.start();$("#record").textContent="■ STOP REC";status("Recording…");
 }
-function setupPiano(){
-const notes=["C5","B4","A#4","A4","G#4","G4","F#4","F4","E4","D#4","D4","C#4","C4"];
-$("#keys").innerHTML=notes.map(n=>`<div class="key">${n}</div>`).join("");
-const roll=$("#roll");roll.innerHTML="";
-for(let i=0;i<12;i++)for(let b=0;b<16;b++){
-const cell=document.createElement("div");cell.style.position="absolute";cell.style.left=(b*40)+"px";cell.style.top=(i*25)+"px";cell.style.width="40px";cell.style.height="25px";
-cell.onclick=async()=>{await initAudio();const n=notes[i];synth.triggerAttackRelease(n,"8n");const note=document.createElement("div");note.className="note";note.textContent=n;note.style.left=(b*40)+"px";note.style.top
-roll.appendChild(cell);
-}
-}
-function setupDrums(){
-const grid=$("#stepGrid"),names=["Kick","Snare","Hat","Clap","Tom","Shaker"];
-grid.innerHTML='<div></div>'+Array.from({length:16},(_,i)=>`<div class="label">${i+1}</div>`).join("");
-names.forEach((n,r)=>{
-const lab=document.createElement("div");lab.className="label";lab.textContent=n;grid.appendChild(lab);
-for(let i=0;i<16;i++){const p=document.createElement("div");p.className="pad";p.dataset.row=r;p.dataset.step=i;
-p.onclick=()=>{p.classList.toggle("on"); if(p.classList.contains("on"))previewDrum(r)};grid.appendChild(p)}
-});
-}
-async function previewDrum(row){await initAudio();if(row===0)new Tone.MembraneSynth().toDestination().triggerAttackRelease("C1","8n");else if(row===1)new Tone.NoiseSynth({envelope:{attack:.001,decay:.15,sustain:0}}).toDes
-function newProject(){stop();tracks=[];audioBuffers.clear();project={name:"Untitled Project",bpm:78,meter:"4/4",key:"F# Minor",clips:[]};seed();status("New project created.")}
+function newProject(){stop();tracks=[];audioBuffers.clear();project={name:"Untitled Project",bpm:78,meter:"4/4",key:"F# Minor"};seed();status("New project created.");}
 function saveProject(){
-const data={...project,bpm:+$("#bpm").value,meter:$("#meter").value,key:$("#key").value,
-tracks:tracks.map(t=>({...t,clips:t.clips.map(c=>({...c,source:undefined}))}))};
-const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});downloadBlob(blob,"naraye-project.json");status("Project JSON saved.");
+  const data={...project,bpm:+$("#bpm").value,meter:$("#meter").value,key:$("#key").value,tracks:tracks.map(t=>({...t,clips:t.clips.map(c=>({...c,source:undefined}))}))};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});downloadBlob(blob,"narye-project.json");status("Project JSON saved.");
 }
-function downloadBlob(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+function downloadBlob(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 async function exportMix(){
-await initAudio();
-// A browser-safe prototype export: render a short silent-safe master container if full
-// offline source rendering is unavailable for a particular browser codec.
-// For actual audio rendering, use the project's decoded sources and OfflineAudioContext.
-const dur=Math.max(1,...tracks.flatMap(t=>t.clips.map(c=>c.start+c.duration)),1);
-const ctx=new OfflineAudioContext(2,Math.ceil(dur*44100),44100);
-const out=ctx.createGain();out.gain.value=Math.pow(10,(+$("#masterVol").value||0)/20);
-const lim=ctx.createDynamicsCompressor();lim.threshold.value=-1;lim.knee.value=3;lim.ratio.value=20;lim.attack.value=.003;lim.release.value=.1;
-out.connect(lim).connect(ctx.destination);
-tracks.forEach(t=>t.clips.forEach(c=>{
-const b=audioBuffers.get(c.source);if(!b||t.mute)return;
-const s=ctx.createBufferSource();s.buffer=b;const g=ctx.createGain();g.gain.value=Math.pow(10,(t.volume||0)/20);s.connect(g).connect(out);
-try{s.start(c.start,c.offset||0)}catch(e){}
-}));
-const rendered=await ctx.startRendering();const wav=audioBufferToWav(rendered);downloadBlob(new Blob([wav],{type:"audio/wav"}),"naraye-master.wav");
-status("WAV master exported.");
+  await initAudio();
+  const dur=Math.max(1,...tracks.flatMap(t=>t.clips.map(c=>c.start+c.duration)),1);
+  const ctx=new OfflineAudioContext(2,Math.ceil(dur*44100),44100), out=ctx.createGain(), lim=ctx.createDynamicsCompressor();
+  out.gain.value=Math.pow(10,(+$("#masterVol")?.value||0)/20); lim.threshold.value=-1;lim.knee.value=3;lim.ratio.value=20;lim.attack.value=.003;lim.release.value=.1;out.connect(lim).connect(ctx.destination);
+  tracks.forEach(t=>t.clips.forEach(c=>{const b=audioBuffers.get(c.source);if(!b||t.mute)return;const s=ctx.createBufferSource(),g=ctx.createGain();s.buffer=b;g.gain.value=Math.pow(10,(t.volume||0)/20);s.connect(g).connect(out);s.start(c.start,c.offset||0);}));
+  const rendered=await ctx.startRendering();downloadBlob(new Blob([audioBufferToWav(rendered)],{type:"audio/wav"}),"narye-master.wav");status("WAV master exported.");
 }
 function audioBufferToWav(buffer){
-const ch=buffer.numberOfChannels,len=buffer.length*ch*2+44,ab=new ArrayBuffer(len),v=new DataView(ab);
-const write=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
-write(0,"RIFF");v.setUint32(4,36+buffer.length*ch*2,true);write(8,"WAVE");write(12,"fmt ");
-v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,ch,true);v.setUint32(24,buffer.sampleRate,true);
-v.setUint32(28,buffer.sampleRate*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);write(36,"data");v.setUint32(40,buffer.length*ch*2,true);
-let o=44;for(let i=0;i<buffer.length;i++)for(let c=0;c<ch;c++){let x=Math.max(-1,Math.min(1,buffer.getChannelData(c)[i]));v.setInt16(o,x<0?x*32768:x*32767,true);o+=2}return ab;
+  const ch=buffer.numberOfChannels,ab=new ArrayBuffer(44+buffer.length*ch*2),v=new DataView(ab),write=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  write(0,"RIFF");v.setUint32(4,36+buffer.length*ch*2,true);write(8,"WAVE");write(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,ch,true);v.setUint32(24,buffer.sampleRate,true);v.setUint32(28,buffer.sampleRate*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);write(36,"data");v.setUint32(40,buffer.length*ch*2,true);
+  let o=44;for(let i=0;i<buffer.length;i++)for(let c=0;c<ch;c++){const x=Math.max(-1,Math.min(1,buffer.getChannelData(c)[i]));v.setInt16(o,x<0?x*32768:x*32767,true);o+=2;}return ab;
+}
+function setupPiano(){
+  const notes=["C5","B4","A#4","A4","G#4","G4","F#4","F4","E4","D#4","D4","C#4","C4"],keys=$("#keys"),roll=$("#roll");
+  keys.innerHTML=notes.map(n=>'<div class="key">'+n+"</div>").join("");roll.innerHTML="";
+  for(let i=0;i<12;i++)for(let b=0;b<16;b++){const cell=document.createElement("div");Object.assign(cell.style,{position:"absolute",left:b*40+"px",top:i*25+"px",width:"40px",height:"25px"});cell.onclick=async()=>{await initAudio();synth.triggerAttackRelease(notes[i],"8n");const n=document.createElement("div");n.className="note";n.textContent=notes[i];n.style.left=b*40+"px";n.style.top=i*25+"px";roll.appendChild(n);};roll.appendChild(cell);}
+}
+function setupDrums(){
+  const grid=$("#stepGrid"),names=["Kick","Snare","Hat","Clap","Tom","Shaker"];grid.innerHTML='<div></div>'+Array.from({length:16},(_,i)=>'<div class="label">'+(i+1)+"</div>").join("");
+  names.forEach((name,row)=>{const lab=document.createElement("div");lab.className="label";lab.textContent=name;grid.appendChild(lab);for(let i=0;i<16;i++){const p=document.createElement("div");p.className="pad";p.onclick=async()=>{p.classList.toggle("on");if(p.classList.contains("on")){await initAudio();if(row===0)new Tone.MembraneSynth().connect(masterGain).triggerAttackRelease("C1","8n");else new Tone.MetalSynth({frequency:200,envelope:{attack:.001,decay:.08,release:.05}}).connect(masterGain).triggerAttackRelease("C5","16n");}};grid.appendChild(p);}});
 }
 $("#openBtn").onclick=()=>$("#fileInput").click();
 $("#fileInput").onchange=e=>importFiles(e.target.files);
-$("#dropzone").ondragover=e=>{e.preventDefault();$("#dropzone").style.borderColor="var(--accent)"};
+$("#dropzone").ondragover=e=>{e.preventDefault();$("#dropzone").style.borderColor="var(--accent)";};
 $("#dropzone").ondragleave=()=>$("#dropzone").style.borderColor="";
-$("#dropzone").ondrop=e=>{e.preventDefault();$("#dropzone").style.borderColor="";importFiles(e.dataTransfer.files)};
+$("#dropzone").ondrop=e=>{e.preventDefault();$("#dropzone").style.borderColor="";importFiles(e.dataTransfer.files);};
 $("#newBtn").onclick=newProject;$("#saveBtn").onclick=saveProject;$("#exportBtn").onclick=exportMix;
-$("#play").onclick=()=>transportState==="playing"?pause():play();$("#stop").onclick=stop;$("#rewind").onclick=()=>{stop()};
-$("#record").onclick=async()=>{if(recorder)recorder.stop();else await startRecording()};
-$("#addAudio").onclick=()=>ensureTrack("audio","Audio "+(tracks.length+1));
-$("#addInstrument").onclick=()=>ensureTrack("instrument","Instrument "+(tracks.length+1));
-$("#addDrums").onclick=()=>ensureTrack("drum","Drums "+(tracks.length+1));
-461 $("#bpm").onchange=e=>{project.bpm=+e.target.value;renderRuler()};$("#meter").onchange=e=>project.meter=e.target.value;$("#key").onchange=e=>project.key=e.target.value;
-$("#masterVol").oninput=e=>{if(masterGain)masterGain.gain.value=Math.pow(10,(+e.target.value)/20)};
-$("#copyPrompt").onclick=()=>navigator.clipboard?.writeText($("#aiPrompt").value).then(()=>status("AI prompt copied."));
-$("#stemHint").onclick=()=>alert("Suggested stem plan:\\nLead Vocal\\nBacking Vocals\\nDrums\\nBass\\nKeys\\nGuitar\\nPads/Atmosphere\\nFX");
+$("#play").onclick=()=>transportState==="playing"?pause():play();$("#stop").onclick=stop;$("#rewind").onclick=stop;
+$("#record").onclick=async()=>{if(recorder)recorder.stop();else await startRecording();};
+$("#addAudio").onclick=()=>ensureTrack("audio","Audio "+(tracks.length+1));$("#addInstrument").onclick=()=>ensureTrack("instrument","Instrument "+(tracks.length+1));$("#addDrums").onclick=()=>ensureTrack("drum","Drums "+(tracks.length+1));
+$("#bpm").onchange=e=>{project.bpm=+e.target.value;renderRuler();};$("#meter").onchange=e=>project.meter=e.target.value;$("#key").onchange=e=>project.key=e.target.value;
+$("#masterVol")?.addEventListener("input",e=>{if(masterGain)masterGain.gain.value=Math.pow(10,(+e.target.value)/20);});
+$("#copyPrompt").onclick=async()=>{try{await navigator.clipboard.writeText($("#aiPrompt").value);status("AI prompt copied.");}catch{status("Could not copy prompt.");}};
+$("#stemHint").onclick=()=>alert("Suggested stem plan:\nLead Vocal\nBacking Vocals\nDrums\nBass\nKeys\nGuitar\nPads/Atmosphere\nFX");
 $("#addReturn").onclick=()=>status("Return tracks can be added as a future routing module.");
-$("#metronome").onclick=e=>{const on=e.target.dataset.on!=="1";e.target.dataset.on=on?"1":"0";e.target.textContent="Metronome: "+(on?"On":"Off")};
-$$(".tab[data-tab]").forEach(b=>b.onclick=()=>{$$(".tab[data-tab]").forEach(x=>x.classList.remove("active"));b.classList.add("active");$$(".tabpanel").forEach(x=>x.classList.add("hidden"));$("#"+b.dataset.tab).classList.r
-document.addEventListener("keydown",e=>{
-if(e.target.matches("input,textarea,select"))return;
-if(e.code==="Space"){e.preventDefault();$("#play").click()}
-if(e.key.toLowerCase()==="r")$("#record").click();
-if(e.key.toLowerCase()==="s" && selectedClip)status("Split tool ready — choose a split point with the playhead.");
-if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="s"){e.preventDefault();saveProject()}
-});
-const browserToggle=document.querySelector("#browserToggle");
-if(browserToggle){browserToggle.onclick=()=>document.querySelector(".browser").classList.toggle("mobile-open");}
-seed();setupPiano();setupDrums();
+$("#metronome").onclick=e=>{const on=e.target.dataset.on!=="1";e.target.dataset.on=on?"1":"0";e.target.textContent="Metronome: "+(on?"On":"Off");};
+$$(".tab[data-tab]").forEach(b=>b.onclick=()=>{$$(".tab[data-tab]").forEach(x=>x.classList.remove("active"));b.classList.add("active");$$(".tabpanel").forEach(x=>x.classList.add("hidden"));$("#"+b.dataset.tab).classList.remove("hidden");});
+document.addEventListener("keydown",e=>{if(e.target.matches("input,textarea,select"))return;if(e.code==="Space"){e.preventDefault();$("#play").click();}if(e.key.toLowerCase()==="r")$("#record").click();if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="s"){e.preventDefault();saveProject();}});
+seed();setupPiano();setupDrums();render();
 </script>
 </body>
 </html>
