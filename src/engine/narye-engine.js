@@ -14,7 +14,25 @@
 
 export class NaRyeEngine {
   constructor({ transport } = {}) {
-    this.transport = transport || null;
+    this.transport =
+      transport ||
+      (async ({ engine, action, payload }) => {
+        const response = await fetch("/api/narye-engine", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ engine, action, payload }),
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.error || "NaRye Engine request failed.");
+        }
+
+        return result;
+      });
   }
 
   setTransport(transport) {
