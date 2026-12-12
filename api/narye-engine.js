@@ -9,13 +9,14 @@
 
 import { getProvider, listProviders } from "./providers/provider-registry.js";
 import { getOperationContract, listOperations } from "./operations/contracts.js";
+import { isAudioAsset } from "./operations/audio-assets.js";
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
     return res.status(200).json({
       ok: true,
       engine: "narye-engine",
-      version: "0.2.0",
+      version: "0.3.0",
       status: "ready",
       providers: listProviders(),
       operations: listOperations(),
@@ -54,6 +55,14 @@ export default async function handler(req, res) {
     }
 
     const operation = getOperationContract(action);
+
+    if (action === "analyze-demo" && !isAudioAsset(payload.audioAsset)) {
+      return res.status(400).json({
+        ok: false,
+        error: "analyze-demo requires a valid NaRye audioAsset reference.",
+        code: "INVALID_AUDIO_ASSET",
+      });
+    }
 
     if (!providerName) {
       return res.status(200).json({
