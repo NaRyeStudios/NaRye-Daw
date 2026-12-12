@@ -1,11 +1,7 @@
 /**
  * NaRye Engine Provider Registry
  * ------------------------------
- * Server-side provider adapters for NaRye Engine.
- *
- * Providers are intentionally isolated from the DAW and browser.
- * Add real API calls inside an adapter only after the provider's
- * authorized API contract and credentials are configured.
+ * Central registry for provider adapters.
  */
 
 import airProvider from "./air.js";
@@ -29,5 +25,9 @@ export function getProvider(name) {
 }
 
 export function listProviders() {
-  return Object.keys(providers);
+  return Object.values(providers).map((provider) => ({
+    name: provider.name,
+    status: provider.status,
+    capabilities: provider.capabilities,
+  }));
 }
