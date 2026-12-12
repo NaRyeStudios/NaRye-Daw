@@ -229,33 +229,86 @@ function selectTrack(id){selectedTrack=id;selectedClip=null;renderInspector();st
 
 async function importFiles(files){
   if(!files?.length)return;
+
   for(const file of [...files]){
     const assetId=uid("asset");
     const format=(file.name.split(".").pop()||"audio").toLowerCase();
+
     try{
-      status("Selected "+file.name+" — preparing upload…");
-      const safeName=file.name.replace(/[^a-zA-Z0-9._-]+/g,"-");
-      const blob=await blobUpload("narye/audio/"+assetId+"-"+safeName,file,{
-        access:"public",
-        handleUploadUrl:"/api/audio-assets",
-        clientPayload:JSON.stringify({assetId,filename:file.name,format,mimeType:file.type||"audio/mpeg"}),
-        multipart:true,
-        onUploadProgress(e){status("Uploading "+file.name+"… "+Math.round(e.percentage)+"%");}
-      });
-      status("Upload complete — loading "+file.name+" into the timeline…");
-      await initAudio();
+      if(!file.type?.startsWith("audio/")){
+        throw new Error("The selected file is not recognized as an audio file.");
+      }
+
+      status("Preparing "+file.name+"…");
+
+      // Upload first. Do not initialize Tone here: on iPhone/iPad,
+      // Tone.start() can require an active audio gesture and can abort
+      // the file-selection flow before the upload begins.
+      const blob=await blobUpload(
+        "narye/audio/"+assetId+"-"+file.name.replace(/[^a-zA-Z0-9._-]+/g,"-"),
+        file,
+        {
+          access:"public",
+          handleUploadUrl:"/api/audio-assets",
+          clientPayload:JSON.stringify({
+            assetId,
+            filename:file.name,
+            format,
+            mimeType:file.type||"audio/mpeg"
+          }),
+          multipart:true,
+          onUploadProgress(e){
+            status("Uploading "+file.name+"… "+Math.round(e.percentage)+"%");
+          }
+        }
+      );
+
+      status("Decoding "+file.name+"…");
       const arr=await file.arrayBuffer();
       const buffer=await Tone.getContext().rawContext.decodeAudioData(arr.slice(0));
-      const source=uid("src"); audioBuffers.set(source,buffer);
-      const t=tracks.find(x=>x.type==="audio"&&x.name==="Demo Vocal")||ensureTrack("audio","Imported Audio");
-      const clip={id:uid("clip"),source,name:file.name,start:0,duration:buffer.duration,offset:0,audioAsset:{id:assetId,kind:"audio",filename:file.name,format,mimeType:file.type||"audio/mpeg",sizeBytes:file.size,storage:{provider:"vercel-blob",pathname:blob.pathname,url:blob.url},createdAt:new Date().toISOString()}};
-      t.clips.push(clip); selectedTrack=t.id; selectedClip=clip;
+
+      const source=uid("src");
+      audioBuffers.set(source,buffer);
+
+      let t=tracks.find(x=>x.type==="audio"&&x.name==="Demo Vocal");
+      if(!t)t=ensureTrack("audio","Imported Audio");
+
+      const clip={
+        id:uid("clip"),
+        source,
+        name:file.name,
+        start:0,
+        duration:buffer.duration,
+        offset:0,
+        audioAsset:{
+          id:assetId,
+          kind:"audio",
+          filename:file.name,
+          format,
+          mimeType:file.type||"audio/mpeg",
+          sizeBytes:file.size,
+          storage:{
+            provider:"vercel-blob",
+            pathname:blob.pathname,
+            url:blob.url
+          },
+          createdAt:new Date().toISOString()
+        }
+      };
+
+      t.clips.push(clip);
+      selectedTrack=t.id;
+      selectedClip=clip;
+      render();
       status("Imported and stored: "+file.name);
     }catch(err){
-      console.error("NaRye import error:",err);
+      console.error("NaRye import failed",err);
       status("Import failed: "+(err?.message||"Unknown error"));
     }
   }
+
+  // Audio playback is initialized only after import succeeds.
+  try{ await initAudio(); }catch(err){ console.warn("Audio engine will initialize on Play.",err); }
   render();
 }
 
